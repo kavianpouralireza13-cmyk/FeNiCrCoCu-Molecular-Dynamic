@@ -1,0 +1,40 @@
+clear
+units metal
+dimension 3
+boundary p p p
+atom_style atomic
+read_data poly10_5elements.lmp
+pair_style eam/alloy/gpu
+pair_coeff * * potential.eam.alloy Fe Ni Cr Co Cu
+neighbor 2.0 bin
+neigh_modify delay 0 every 1 check yes
+timestep 0.001
+thermo 1000
+thermo_style custom step temp pe press pxx pyy pzz lx ly lz
+min_style cg
+minimize 1.0e-8 1.0e-6 1000 10000
+reset_timestep 0
+velocity all create 700.0 4928459 mom yes rot yes dist gaussian
+fix equil all npt temp 700.0 700.0 0.1 iso 0.0 0.0 1.0
+run 50000
+unfix equil
+write_restart equilibrated_700K_1e10.restart
+reset_timestep 0
+variable L0 equal lx
+variable Linit equal ${L0}
+variable strain equal (lx-v_Linit)/v_Linit
+variable stress equal -pxx*0.0001
+fix thermostat all npt temp 700.0 700.0 0.1 y 0.0 0.0 1.0 z 0.0 0.0 1.0 couple none
+fix stretch all deform 1 x erate 0.01 units box remap x
+fix output all ave/time 100 1 100 v_strain v_stress file stress_strain_700K_1e10.dat
+dump trajectory all custom 500 tensile_trajectory_700K_1e10.lammpstrj id type x y z
+dump_modify trajectory sort id
+thermo 100
+thermo_style custom step temp v_strain v_stress pxx pyy pzz lx ly lz
+run 50000
+unfix output
+unfix stretch
+unfix thermostat
+undump trajectory
+write_data tensile_final_700K_1e10.lmp
+write_restart tensile_final_700K_1e10.restart
