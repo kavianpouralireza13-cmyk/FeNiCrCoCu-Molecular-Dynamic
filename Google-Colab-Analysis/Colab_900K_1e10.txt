@@ -1,0 +1,70 @@
+from pathlib import Path
+import subprocess
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+work = Path('/content/lammps')
+lmp = Path('/content/lammps-source/build/lmp')
+assert lmp.exists(), 'LAMMPS executable not found'
+assert (work / 'poly10_5elements.lmp').exists()
+assert (work / 'potential.eam.alloy').exists()
+inp = r"""
+clear
+units metal
+dimension 3
+boundary p p p
+atom_style atomic
+read_data poly10_5elements.lmp
+pair_style eam/alloy/gpu
+pair_coeff * * potential.eam.alloy Fe Ni Cr Co Cu
+neighbor 2.0 bin
+neigh_modify delay 0 every 1 check yes
+timestep 0.001
+thermo 1000
+thermo_style custom step temp pe press pxx pyy pzz lx ly lz
+min_style cg
+minimize 1.0e-8 1.0e-6 1000 10000
+reset_timestep 0
+velocity all create 900.0 4928459 mom yes rot yes dist gaussian
+fix equil all npt temp 900.0 900.0 0.1 iso 0.0 0.0 1.0
+run 50000
+unfix equil
+write_restart equilibrated_900K_1e10.restart
+reset_timestep 0
+variable L0 equal lx
+variable Linit equal ${L0}
+variable strain equal (lx-v_Linit)/v_Linit
+variable stress equal -pxx*0.0001
+fix thermostat all npt temp 900.0 900.0 0.1 y 0.0 0.0 1.0 z 0.0 0.0 1.0 couple none
+fix stretch all deform 1 x erate 0.01 units box remap x
+fix output all ave/time 100 1 100 v_strain v_stress file stress_strain_900K_1e10.dat
+dump trajectory all custom 500 tensile_trajectory_900K_1e10.lammpstrj id type x y z
+dump_modify trajectory sort id
+thermo 100
+thermo_style custom step temp v_strain v_stress pxx pyy pzz lx ly lz
+run 50000
+unfix output
+unfix stretch
+unfix thermostat
+undump trajectory
+write_data tensile_final_900K_1e10.lmp
+write_restart tensile_final_900K_1e10.restart
+"""
+(work / 'full_tensile_900K_1e10.in').write_text(inp)
+result = subprocess.run([str(lmp), '-sf', 'gpu', '-pk', 'gpu', '1', '-in', 'full_tensile_900K_1e10.in', '-log', 'full_tensile_900K_1e10.log'], cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+(work / 'console_900K_1e10.log').write_text(result.stdout)
+print(result.stdout[-5000:])
+assert result.returncode == 0, 'LAMMPS failed'
+data = np.atleast_2d(np.loadtxt(work / 'stress_strain_900K_1e10.dat'))
+df = pd.DataFrame(data, columns=['Step','Strain','Stress_GPa'])
+df.to_csv(work / 'stress_strain_900K_1e10.csv', index=False)
+df.to_excel(work / 'stress_strain_900K_1e10.xlsx', index=False)
+peak = np.argmax(data[:,2])
+print('Peak stress (GPa):', data[peak,2], 'Strain:', data[peak,1])
+plt.plot(data[:,1], data[:,2])
+plt.xlabel('Engineering strain')
+plt.ylabel('Cauchy stress (GPa)')
+plt.title('900K_1e10')
+plt.grid(alpha=0.3)
+plt.savefig(work / 'curve_900K_1e10.png', dpi=300)
+plt.show()
